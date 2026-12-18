@@ -561,31 +561,77 @@ export function openDesignAssetContentPath(assetId: string): string {
 
 export type AudioGenerationSubtitleResult = { file: string; text: string; bytes: number; sha256: string };
 
+function metadataFits(value: Record<string, unknown>): boolean {
+  return JSON.stringify(value).length <= MAX_AUDIO_METADATA_CHARS;
+}
+
+function trimStrings(value: unknown, budget: { remaining: number }): void {
+  if (Array.isArray(value)) {
+    for (const item of value) trimStrings(item, budget);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    const item = (value as Record<string, unknown>)[key];
+    if (typeof item === 'string') {
+      if (budget.remaining > 0 && item.length > 0) {
+        const cut = Math.min(item.length, budget.remaining);
+        (value as Record<string, unknown>)[key] = item.slice(0, item.length - cut);
+        budget.remaining -= cut;
+      }
+    } else {
+      trimStrings(item, budget);
+    }
+  }
+}
+
 /** Merge provider task metadata with fetched subtitle files without overwriting inline `result.subtitles`. */
 export function mergeAudioGenerationMetadata(
   raw: Record<string, unknown> | undefined,
   fetched: { subtitleFiles: AudioGenerationSubtitleResult[]; missingSubtitles: string[] },
 ): Record<string, unknown> | undefined {
   if (!raw && !fetched.subtitleFiles.length && !fetched.missingSubtitles.length) return undefined;
+  const truncatedFiles = fetched.subtitleFiles.map(({ file, bytes, sha256 }) => ({ file, bytes, sha256, truncated: true }));
   const merged: Record<string, unknown> = {
     ...raw,
     ...(fetched.subtitleFiles.length ? { subtitleFiles: fetched.subtitleFiles } : {}),
     ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
   };
-  if (JSON.stringify(merged).length <= MAX_AUDIO_METADATA_CHARS) return merged;
+  if (metadataFits(merged)) return merged;
   const compact: Record<string, unknown> = {
     ...raw,
     ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
-    ...(fetched.subtitleFiles.length
-      ? { subtitleFiles: fetched.subtitleFiles.map(({ file, bytes, sha256 }) => ({ file, bytes, sha256, truncated: true })) }
-      : {}),
+    ...(fetched.subtitleFiles.length ? { subtitleFiles: truncatedFiles } : {}),
   };
-  if (JSON.stringify(compact).length <= MAX_AUDIO_METADATA_CHARS) return compact;
+  if (metadataFits(compact)) return compact;
+  const withoutFiles: Record<string, unknown> = {
+    ...raw,
+    ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+  };
+  if (metadataFits(withoutFiles)) return withoutFiles;
+  if (raw && raw.subtitles !== undefined) {
+    const inline = JSON.parse(JSON.stringify(raw.subtitles)) as unknown;
+    const candidate: Record<string, unknown> = {
+      ...raw,
+      subtitles: inline,
+      ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+      ...(fetched.subtitleFiles.length ? { subtitleFiles: truncatedFiles } : {}),
+    };
+    let overflow = JSON.stringify(candidate).length - MAX_AUDIO_METADATA_CHARS;
+    if (overflow > 0) {
+      trimStrings(inline, { remaining: overflow + 64 });
+      overflow = JSON.stringify(candidate).length - MAX_AUDIO_METADATA_CHARS;
+    }
+    if (overflow <= 0) return candidate;
+    const onlyInline: Record<string, unknown> = {
+      subtitles: inline,
+      ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
+    };
+    if (metadataFits(onlyInline)) return onlyInline;
+  }
   return {
     ...(fetched.missingSubtitles.length ? { missingSubtitles: fetched.missingSubtitles } : {}),
-    ...(fetched.subtitleFiles.length
-      ? { subtitleFiles: fetched.subtitleFiles.map(({ file, bytes, sha256 }) => ({ file, bytes, sha256, truncated: true })) }
-      : {}),
+    ...(fetched.subtitleFiles.length ? { subtitleFiles: truncatedFiles } : {}),
   };
 }
 

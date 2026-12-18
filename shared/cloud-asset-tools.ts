@@ -28,7 +28,7 @@ export const assetLibraryTool = {
   }, ['action']),
     anyOf: [
       { properties: { action: { enum: ['generate'] }, modality: { enum: ['video'] } }, required: ['modality'] },
-      { properties: { references: { type: 'array', items: reference } } },
+      { properties: { references: { type: 'array', items: generationReference } } },
     ],
   },
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseOpenDesignMediaCatalog, buildOpenDesignMediaRequest } from '../gateway/opendesign.ts';
+import { parseOpenDesignMediaCatalog, buildOpenDesignMediaRequest, mergeAudioGenerationMetadata } from '../gateway/opendesign.ts';
 import {
   audioGenerationSubtitleFiles,
   buildAudioGenerationBody,
@@ -12,6 +12,9 @@ import {
 } from '../shared/generation-options.ts';
 import { capabilitySupportsModel, defaultCapabilities, findCapability } from '../shared/capability-registry.ts';
 import { classifyAudioKind } from '../shared/audio-kind.ts';
+import { validateInput } from '../shared/phase1-tools.ts';
+import { cloudPhase1Tools } from '../shared/cloud-phase1-tools.ts';
+import { getKernelTool } from '../shared/opendesign-kernel-tools.ts';
 
 /** Offline copy of the 2026-12-18 public catalog `seed-audio-1.5` row. */
 const seedAudioRow = {
@@ -242,4 +245,62 @@ test('buildOpenDesignMediaRequest routes audio generation flat to /audio/generat
     reference_speakers: ['spk_1'],
     reference_audio_asset_ids: ['ma_audio'],
   });
+});
+
+test('MCP Cloud and Kernel schemas accept audio-generation reference roles', () => {
+  const reference = {
+    assetId: '00000000-0000-4000-8000-000000000001',
+    versionId: '00000000-0000-4000-8000-000000000002',
+    role: 'dubbing_video',
+  };
+  const cloudTool = cloudPhase1Tools().find(tool => tool.name === 'openmotion_assets_use');
+  assert.ok(cloudTool);
+  assert.doesNotThrow(() => validateInput(cloudTool.inputSchema, {
+    action: 'generate',
+    requestId: 'seed-audio-cloud-1',
+    model: 'opendesign:seed-audio-1.5',
+    modality: 'audio',
+    mode: 'text-to-audio',
+    references: [reference],
+  }));
+  const kernelTool = getKernelTool('opendesign_capability_run');
+  assert.ok(kernelTool);
+  assert.doesNotThrow(() => validateInput(kernelTool.inputSchema, {
+    requestId: 'seed-audio-kernel-1',
+    model: 'seed-audio-1.5',
+    modality: 'audio',
+    mode: 'text-to-audio',
+    references: [reference],
+  }));
+});
+
+test('dubbing_config requires target_language and allows schema extensions while non-media refs are rejected', () => {
+  const model = parsedModel();
+  const expectError = (parameters: Record<string, unknown>, prompt: string, refs: Array<{ role?: string; mimeType?: string; modality?: string }>, pattern: RegExp) => {
+    assert.throws(() => validateAudioGenerationRequest(model, parameters, prompt, refs as never), pattern);
+  };
+  expectError({ dubbing_config: { dialogue_enhancement: 'high' } }, 'Hello', [], /target_language is required/);
+  const body = buildAudioGenerationBody(
+    model,
+    '',
+    { dubbing_config: { target_language: 'fr', future_option: true } },
+    [{ assetId: 'ma_video', mimeType: 'video/mp4', role: 'dubbing_video' }],
+  );
+  assert.deepEqual(body.dubbing_config, { target_language: 'fr', future_option: true });
+  expectError({}, 'x', [{ modality: '3d', role: 'reference_image' } as never], /cannot use 3d media/);
+  expectError({}, 'x', [{ mimeType: 'model/gltf-binary', role: 'reference_image' }], /cannot use model\/gltf-binary media/);
+  expectError({}, 'x', [{ mimeType: 'image/png', role: 'bogus' } as never], /Unsupported audio generation reference role/);
+});
+
+test('subtitle metadata overflow keeps inline provider subtitles and missing files within the result cap', () => {
+  const raw = { subtitles: [{ text: 'a'.repeat(1_999_900) }] };
+  const merged = mergeAudioGenerationMetadata(raw, {
+    subtitleFiles: [],
+    missingSubtitles: ['subtitles.srt', 'subtitles.jsonl', 'subtitles_source.srt', 'subtitles_source.jsonl'],
+  });
+  assert.ok(merged);
+  assert.ok(Array.isArray(merged.subtitles), 'inline subtitles must be preserved');
+  assert.equal((merged.subtitles as unknown[]).length, 1);
+  assert.deepEqual(merged.missingSubtitles, ['subtitles.srt', 'subtitles.jsonl', 'subtitles_source.srt', 'subtitles_source.jsonl']);
+  assert.ok(JSON.stringify(merged).length <= 2_000_000, 'merged metadata must stay within the 2 MB cap');
 });

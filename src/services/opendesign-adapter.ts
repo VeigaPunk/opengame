@@ -4,6 +4,7 @@ import {
   ProviderError,
   isTransientNetworkError,
   publicProviderFetch,
+  readCappedBytes,
   readCappedText,
   retryRead,
   streamMedia,
@@ -951,11 +952,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }
       let bytes: Buffer;
       try {
-        bytes = Buffer.from(await response.arrayBuffer());
+        bytes = await readCappedBytes(response, MAX_AUDIO_SUBTITLE_BYTES);
       } catch {
-        throw new GatewayError('provider_error', `OpenDesign subtitle ${file} could not be read`, { status: 502 });
-      }
-      if (bytes.byteLength > MAX_AUDIO_SUBTITLE_BYTES) {
         throw new GatewayError('provider_error', `OpenDesign subtitle ${file} exceeds ${MAX_AUDIO_SUBTITLE_BYTES} bytes`, { status: 502 });
       }
       let text: string;

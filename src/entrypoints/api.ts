@@ -1358,16 +1358,22 @@ function createCloudMediaJobsPort(deps: {
             auth,
             rawRefs
               .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
-              .map((r) => ({
-                assetId: String(r.assetId ?? ''),
-                versionId: String(r.versionId ?? ''),
-                role:
-                  modality === 'video' && isVideoReferenceRole(r.role)
-                    ? r.role
-                    : modality === 'audio' && isAudioGenerationReferenceRole(r.role)
-                      ? r.role
-                      : undefined,
-              })),
+              .map((r) => {
+                const role = r.role;
+                if (modality === 'audio' && role !== undefined && !isAudioGenerationReferenceRole(role)) {
+                  throw new CloudError('INVALID_ARGUMENT', `Reference role "${String(role)}" is not valid for audio generation.`, { status: 400, applied: false });
+                }
+                return {
+                  assetId: String(r.assetId ?? ''),
+                  versionId: String(r.versionId ?? ''),
+                  role:
+                    modality === 'video' && isVideoReferenceRole(role)
+                      ? role
+                      : modality === 'audio' && isAudioGenerationReferenceRole(role)
+                        ? role
+                        : undefined,
+                };
+              }),
           )
         : [];
 

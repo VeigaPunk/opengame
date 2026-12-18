@@ -34,7 +34,6 @@ export const AUDIO_GENERATION_DIALOGUE_ENHANCEMENT = ['off', 'low', 'medium', 'h
 
 const AUDIO_CONFIG_KEYS = ['speech_rate', 'loudness_rate', 'pitch_rate', 'sample_rate'] as const;
 const RATE_KEYS = ['speech_rate', 'loudness_rate', 'pitch_rate'] as const;
-const DUBBING_CONFIG_KEYS = ['target_language', 'dialogue_enhancement', 'glossaries', 'custom_subtitle', 'speaker_num', 'trim_silence'] as const;
 const GENERATION_PARAMETER_KEYS = ['output_format', 'audio_config', 'dubbing_config', 'include', 'reference_speakers', 'parameters'] as const;
 const FLAT_ASSET_PARAMETER_KEYS = [
   'reference_image_asset_id',
@@ -70,31 +69,39 @@ export function audioGenerationReferenceLimit(model: AudioGenerationModel): numb
 }
 
 function referenceModality(reference: AudioGenerationReference): 'image' | 'video' | 'audio' | undefined {
-  if (reference.modality === 'image' || reference.modality === 'video' || reference.modality === 'audio') return reference.modality;
+  if (reference.modality !== undefined) {
+    if (reference.modality === 'image' || reference.modality === 'video' || reference.modality === 'audio') return reference.modality;
+    throw new Error(`Audio generation references cannot use ${String(reference.modality)} media.`);
+  }
   const mime = typeof reference.mimeType === 'string' ? reference.mimeType.toLowerCase() : '';
+  if (!mime) return undefined;
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';
   if (mime.startsWith('audio/')) return 'audio';
-  return undefined;
+  throw new Error(`Audio generation references cannot use ${mime} media.`);
 }
 
 function resolveReferenceRole(reference: AudioGenerationReference, allowUnresolved: boolean): AudioGenerationReferenceRole | undefined {
   const modality = referenceModality(reference);
-  if (reference.role !== undefined && isVideoReferenceRole(reference.role)) {
+  const role = reference.role;
+  if (role !== undefined && isVideoReferenceRole(role)) {
     throw new Error(
-      `Audio generation does not accept the "${reference.role}" reference role; use reference_image, reference_audio, reference_video, dubbing_video, or separate_audio.`,
+      `Audio generation does not accept the "${role}" reference role; use reference_image, reference_audio, reference_video, dubbing_video, or separate_audio.`,
     );
   }
-  if (reference.role !== undefined && isAudioGenerationReferenceRole(reference.role)) {
-    const expected = reference.role === 'reference_image'
+  if (role !== undefined && !isAudioGenerationReferenceRole(role)) {
+    throw new Error(`Unsupported audio generation reference role: ${String(role)}.`);
+  }
+  if (role !== undefined) {
+    const expected = role === 'reference_image'
       ? 'image'
-      : reference.role === 'reference_audio' || reference.role === 'separate_audio'
+      : role === 'reference_audio' || role === 'separate_audio'
         ? 'audio'
         : 'video';
     if (modality && modality !== expected) {
-      throw new Error(`Audio generation reference role ${reference.role} requires ${expected} media (got ${modality}).`);
+      throw new Error(`Audio generation reference role ${role} requires ${expected} media (got ${modality}).`);
     }
-    return reference.role;
+    return role as AudioGenerationReferenceRole;
   }
   if (modality === 'image') return 'reference_image';
   if (modality === 'audio') return 'reference_audio';
@@ -173,13 +180,9 @@ function validateAudioConfig(raw: unknown): Record<string, unknown> {
 function validateDubbingConfig(raw: unknown): Record<string, unknown> {
   if (raw === undefined) return {};
   if (!isRecord(raw)) throw new Error('parameters.dubbing_config must be an object.');
-  for (const key of Object.keys(raw)) {
-    if (!(DUBBING_CONFIG_KEYS as readonly string[]).includes(key)) {
-      throw new Error(`Unsupported parameters.dubbing_config.${key}.`);
-    }
-  }
   const target = raw.target_language;
-  if (target !== undefined && (typeof target !== 'string' || !(AUDIO_GENERATION_TARGET_LANGUAGES as readonly string[]).includes(target))) {
+  if (target === undefined) throw new Error('parameters.dubbing_config.target_language is required.');
+  if (typeof target !== 'string' || !(AUDIO_GENERATION_TARGET_LANGUAGES as readonly string[]).includes(target)) {
     throw new Error(`parameters.dubbing_config.target_language must be one of ${AUDIO_GENERATION_TARGET_LANGUAGES.join(', ')}.`);
   }
   const enhancement = raw.dialogue_enhancement;
@@ -192,16 +195,14 @@ function validateDubbingConfig(raw: unknown): Record<string, unknown> {
     }
     for (const entry of raw.glossaries) {
       if (!isRecord(entry) || typeof entry.source !== 'string' || !entry.source.trim()
-        || (entry.target !== undefined && typeof entry.target !== 'string')
-        || Object.keys(entry).some(key => key !== 'source' && key !== 'target')) {
+        || (entry.target !== undefined && typeof entry.target !== 'string')) {
         throw new Error('Each parameters.dubbing_config.glossaries entry must be { source, target? } with a non-empty source.');
       }
     }
   }
   if (raw.custom_subtitle !== undefined) {
     const custom = raw.custom_subtitle;
-    if (!isRecord(custom) || custom.format !== 'srt' || typeof custom.url !== 'string' || !custom.url.trim()
-      || Object.keys(custom).some(key => key !== 'format' && key !== 'url')) {
+    if (!isRecord(custom) || custom.format !== 'srt' || typeof custom.url !== 'string' || !custom.url.trim()) {
       throw new Error('parameters.dubbing_config.custom_subtitle must be { format: "srt", url }.');
     }
   }

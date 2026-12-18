@@ -1348,6 +1348,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
       preparedOutputs.push({ sha256, sizeBytes: bytes.byteLength, bytes, probed });
     }
+    if (spec.modality === 'audio') {
+      preparedOutputs.sort((a, b) => Number(a.probed.modality !== 'audio') - Number(b.probed.modality !== 'audio'));
+      if (!preparedOutputs.some(item => item.probed.modality === 'audio')) {
+        throw new GatewayError('provider_error', 'Upstream audio generation returned no audio output', { status: 502 });
+      }
+    }
 
     savePending = true;
     currentStage = 'save';
@@ -1416,11 +1422,14 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       for (const [index, item] of preparedOutputs.entries()) {
         let assetId: string | undefined = placements[index].assetId;
         const found = await tx
-          .select({ id: assets.id })
+          .select({ id: assets.id, modality: assets.modality })
           .from(assets)
           .where(and(eq(assets.id, assetId), eq(assets.workspaceId, workspaceId)))
           .for('update')
           .limit(1);
+        if (found.length > 0 && found[0].modality !== item.probed.modality) {
+          throw new GatewayError('invalid_request', `Target asset modality ${found[0].modality} does not match generated ${item.probed.modality} media`, { status: 400 });
+        }
         if (found.length === 0) {
           // A requested asset deleted meanwhile gets a new one; the file keeps the path it was written to.
           if (index === 0 && spec.assetId) assetId = deterministicUuid(`${jobId}:asset:${index}`);

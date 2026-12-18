@@ -4,7 +4,7 @@
 
 - List live `audio_generations` models (`seed-audio-1.5`) from OpenDesign Cloud and signed-in account catalogues as a distinct audio generation kind, with `output_format` as the quick control.
 - Submit flat `/api/v1/media/audio/generations` requests with pinned image, audio and video references (roles `reference_image`, `reference_audio`, `reference_video`, `dubbing_video`, `separate_audio`), preset `reference_speakers`, `audio_config`, `dubbing_config` and `include`; documented mode exclusions run as a free preflight, video dubbing omits the prompt, and audio/video references upload raw with their own media type.
-- Download every returned asset with primary audio saved first and an optional dubbed video saved as a separate video asset, and fetch requested subtitle files into `result.subtitleFiles`; HTTP 404 subtitle files are listed in `result.missingSubtitles` without failing the job. Inline provider subtitles are preserved.
+- Download every returned asset with primary audio saved first and an optional dubbed video saved as a separate video asset, and fetch requested subtitle files into local `result.subtitleFiles` (hosted jobs expose them under `result.providerResult.subtitleFiles` and on asset versions as `result.subtitleFiles`); HTTP 404 subtitle files are listed in `result.missingSubtitles` without failing the job. Inline provider subtitles are preserved, trimmed only when merged metadata would exceed the 2 MB result cap.
 - Keep `output_format: "pcm"` refused locally because the media library cannot probe or persist headerless PCM, and leave a dedicated Sound Studio composer for these models as a follow-up.
 
 ## 2026-11-30: Refresh the Game Studio landing page
