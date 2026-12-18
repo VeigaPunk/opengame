@@ -136,11 +136,12 @@ export function getAmrImageReferenceCap(modelId: unknown): number | undefined {
 
 /**
  * Fallback audio behavior when a video model omits `capabilities.audio`.
+ * - `wan-2.7`: output is always-on native audio; the schema publishes no `generate_audio` field.
  * - `magi-2`: Sand.ai native audio rejects `generate_audio=false` (locked on).
  * - `doubao-seedance-2-5-*`: toggleable native audio defaulting to on.
- * (`wan-2.7` publishes no `generate_audio` field, so it has no audio fallback.)
  */
 const AMR_VIDEO_AUDIO_FALLBACKS: Readonly<Record<string, AmrVideoAudioFallback>> = Object.freeze({
+  'wan-2.7': 'always_on',
   'magi-2': 'always_on',
   'doubao-seedance-2-5-260628': 'toggle_on',
   'doubao-seedance-2-5-flash-261115': 'toggle_on',
@@ -153,7 +154,8 @@ export function getAmrVideoAudioFallback(modelId: unknown): AmrVideoAudioFallbac
 
 /**
  * Video models whose live schema publishes no `generate_audio` field at all
- * (capability `native-audio` must not inject an undeclared `generate_audio`).
+ * (capability `native-audio` must not inject an undeclared `generate_audio`;
+ * this does not imply the generated video has no audio).
  */
 const AMR_VIDEO_NO_AUDIO_MODELS: Readonly<Record<string, true>> = Object.freeze({
   'wan-2.7': true,
@@ -214,41 +216,20 @@ export const AMR_SPATIAL_FALLBACKS: Readonly<Record<string, AmrSpatialFallback>>
     kind: '3d_generations',
     displayName: 'Tripo 3D v3 (GLB + PBR + optional rig/retarget)',
     operations: Object.freeze([
-      'animate_prerigcheck',
-      'animate_retarget',
-      'animate_rig',
-      'complete',
-      'convert',
-      'convert_model',
-      'decimate',
-      'edit',
-      'edit_multiview',
-      'generate_image',
-      'highpoly_to_lowpoly',
-      'image_to_image',
+      'text_to_model',
       'image_to_model',
-      'image_to_multiview',
-      'image_to_splat',
-      'import',
-      'import_model',
-      'mesh_completion',
-      'mesh_edit',
-      'mesh_segmentation',
-      'mesh_uv',
       'multiview_to_model',
-      'retarget',
       'rig',
-      'rig-check',
-      'rig_check',
+      'retarget',
+      'rig_retarget',
+      'decimate',
+      'texture',
+      'convert',
       'segment',
       'smartsegment',
-      'smartsegment_image',
-      'smartsegment_model',
-      'text_to_image',
-      'text_to_model',
-      'texture',
-      'texture_model',
+      'complete',
       'uv',
+      'edit',
     ]),
   }),
   'hy-3d-3.6': Object.freeze({

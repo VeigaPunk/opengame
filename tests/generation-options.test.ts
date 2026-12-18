@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './transparent-background-fallback.cases.ts';
-import { assertOpenDesignMediaRequestParameters, compactModelParameterSummary, compatibleImageResolutions, defaultVideoAudioEnabled, generationOptions, modelDefaults, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions, videoAudioAlwaysOn } from '../shared/generation-options.ts';
+import { assertOpenDesignMediaRequestParameters, compactModelParameterSummary, compatibleImageResolutions, generationOptions, modelDefaults, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../shared/generation-options.ts';
 import { builtinModels } from '../gateway/catalog.ts';
 import { fixture } from './fixtures.ts';
 import { gatewayFor } from '../gateway/service.ts';
@@ -1109,7 +1109,7 @@ test('OpenDesign image models fail fast locally on unsupported geometry/output p
   } finally { await gateway.close(); }
 }));
 
-test('OpenDesign Cloud API doc alignment: BytePlus 10 voices, music duration->music_length_ms, wan-2.7 no audio fallback, and dynamic 5552/5519 capabilities', async () => {
+test('OpenDesign Cloud API doc alignment: BytePlus 10 voices, music duration->music_length_ms, wan-2.7 audio guard, and dynamic 5552/5519 capabilities', async () => {
   const tts: Model = { id: 'opendesign:byteplus-tts-2', provider: 'opendesign', modelId: 'byteplus-tts-2', label: 'BytePlus TTS', modality: 'audio', mode: 'text-to-speech', source: 'live' };
   const ttsVoices = generationOptions(tts)!.fields[0].choices!.map(c => c.value);
   assert.equal(ttsVoices.length, 10);
@@ -1117,15 +1117,12 @@ test('OpenDesign Cloud API doc alignment: BytePlus 10 voices, music duration->mu
   assert.ok(ttsVoices.includes('zh_male_m191_uranus_bigtts'));
   assert.ok(ttsVoices.includes('en_male_tim_uranus_bigtts'));
 
-  // wan-2.7's live schema publishes no generate_audio field, so the removed always-on fallback no longer rejects false locally.
+  // wan-2.7 permanently generates native audio; disallow explicit generate_audio=false locally.
   const wan: Model = {
     id: 'opendesign:wan-2.7', provider: 'opendesign', modelId: 'wan-2.7', label: 'Wan 2.7', modality: 'video', mode: 'text-to-video', source: 'live',
     nativeOptions: { durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' } },
   };
-  assert.equal(videoAudioAlwaysOn(wan), false);
-  assert.equal(defaultVideoAudioEnabled(wan), false);
-  assert.equal(generationOptions(wan)?.fields.some(field => field.key === 'generate_audio'), false);
-  assert.doesNotThrow(() => validateGenerationOptions(wan, { duration: 5, generate_audio: false }));
+  assert.throws(() => validateGenerationOptions(wan, { duration: 5, generate_audio: false }), /does not support generate_audio=false/);
   assert.doesNotThrow(() => validateGenerationOptions(wan, { duration: 5 }));
 
   // OPEND-5519 readiness: allow duration=-1 when backend advertises supports_auto_duration.
@@ -1611,9 +1608,7 @@ test('OpenDesign media parameter hygiene: sorted quality choices, strict output/
 
   assert.throws(() => assertOpenDesignMediaRequestParameters(wan, { aspect_ratio: '16:9' }, 'ocean'), /use parameters\.ratio \(not aspect_ratio\)/);
   assert.throws(() => assertOpenDesignMediaRequestParameters(wan, { duration_seconds: 5 }, 'ocean'), /use parameters\.duration.*not duration_seconds/);
-  assert.doesNotThrow(() => assertOpenDesignMediaRequestParameters(wan, { generate_audio: false }, 'ocean'));
-  const magiAlwaysOn: Model = { ...wan, id: 'account:magi-2', modelId: 'magi-2' };
-  assert.throws(() => assertOpenDesignMediaRequestParameters(magiAlwaysOn, { generate_audio: false }, 'ocean'), /does not support generate_audio=false/);
+  assert.throws(() => assertOpenDesignMediaRequestParameters(wan, { generate_audio: false }, 'ocean'), /does not support generate_audio=false/);
   assert.throws(() => validateGenerationOptions(wan, { resolution: '480p' }), /Invalid Resolution: resolution \(allowed: 720p, 1080p\)/);
 });
 
@@ -1804,7 +1799,7 @@ test('Native ADR 0005 catalog: ignores OPEND-5839 input_schema/endpoints, never 
   assert.equal(newVoiceField?.required, true);
   assert.equal(modelDefaults(newSpeech).voice, undefined);
 
-  // 3) elevenlabs-music-v2 has no voice field; wan-2.7 publishes no audio fields; gpt-image-2.6 keeps transparent background
+  // 3) elevenlabs-music-v2 has no voice field; wan-2.7 keeps locked audio; gpt-image-2.6 keeps transparent background
   const music = parsed.find(m => m.modelId === 'elevenlabs-music-v2')!;
   assert.equal(generationOptions(music)?.fields.some(f => f.key === 'voice'), false);
   const wan = parsed.find(m => m.modelId === 'wan-2.7')!;

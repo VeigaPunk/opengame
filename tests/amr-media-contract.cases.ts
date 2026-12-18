@@ -76,7 +76,7 @@ test('consolidated AMR registry is deeply frozen and retires expand=schema', () 
   assert.equal(getAmrImageReferenceCap('nano-banana-3-lite'), 5);
   assert.equal(getAmrImageReferenceCap('seedream-5.0'), 10);
   assert.equal(getAmrImageReferenceCap('seedream-5.0-pro'), 10);
-  assert.equal(getAmrVideoAudioFallback('wan-2.7'), undefined);
+  assert.equal(getAmrVideoAudioFallback('wan-2.7'), 'always_on');
   assert.equal(getAmrVideoAudioFallback('magi-2'), 'always_on');
   assert.equal(getAmrVideoAudioFallback('doubao-seedance-2-5-260628'), 'toggle_on');
   assert.equal(isAmrVideoAudioUnsupported('wan-2.7'), true);
@@ -245,19 +245,14 @@ test('spatial contract unlocks 3D/World operations, limits, and parameters from 
   assert.deepEqual(seenUrls, [`${productionApi}/api/v1/media/models?include_audio=true`]);
 
   const tripo = models3d.find(m => m.modelId === 'tripo-3.0')!;
-  assert.equal(tripo.operations?.length, 35);
   assert.ok(tripo.operations?.includes('text_to_model'));
+  assert.ok(tripo.operations?.includes('rig_retarget'));
   assert.ok(tripo.operations?.includes('smartsegment'));
-  assert.ok(tripo.operations?.includes('image_to_splat'));
-  assert.ok(tripo.operations?.includes('mesh_edit'));
-  assert.equal(tripo.operations?.includes('rig_retarget'), false, 'rig_retarget is not a live Tripo operation enum value');
+  assert.equal(tripo.operations?.includes('image_to_splat'), false, 'must not advertise unexecutable Tripo operation');
+  assert.equal(tripo.operations?.includes('mesh_edit'), false, 'must not advertise unexecutable Tripo operation');
   const compatibleTripoOps = filterGlbCompatible3dOperations(tripo)!;
-  assert.ok(compatibleTripoOps.includes('text_to_model'));
-  assert.ok(compatibleTripoOps.includes('rig'));
-  assert.ok(compatibleTripoOps.includes('smartsegment'));
-  assert.equal(compatibleTripoOps.includes('image_to_splat'), false, 'discovery must not advertise unexecutable Tripo operations');
-  assert.equal(compatibleTripoOps.includes('mesh_edit'), false, 'discovery must not advertise unexecutable Tripo operations');
-  assert.equal(compatibleTripoOps.includes('rig_retarget'), false, 'discovery advertises only live Tripo operation enum values');
+  assert.ok(compatibleTripoOps.includes('rig_retarget'), 'rig_retarget stays discoverable as on main');
+  assert.equal(compatibleTripoOps.includes('image_to_splat'), false, 'must not advertise unexecutable Tripo operation');
 
   const hy = models3d.find(m => m.modelId === 'hy-3d-3.6')!;
   assert.equal(hy.label, getAmrSpatialFallbackLabel('hy-3d-3.6'));

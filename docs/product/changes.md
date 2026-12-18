@@ -3,7 +3,7 @@
 ## 2026-12-18: Align the AMR media fallback contract with the live catalog
 
 - Add `doubao-seedance-2-6-261215` and `kling-4.5-preview` to the first-frame ratio rules; `kling-4.5-preview` accepts `ratio: "adaptive"` only with a first or last frame image and accepts only `first_frame`/`last_frame` reference roles (never `reference`).
-- Refresh measured image edit reference caps (`gpt-image-2`, `nano-banana-2`/`2-lite`/`3`, `seedream-5.0`/`5.0-pro`, and others from the live catalog), add the seventh ElevenLabs V3 voice (Antoni), remove the stale always-on audio fallback for `wan-2.7`, and replace the Tripo 3D fallback operation list with the 35 live catalog operations (dropping invalid `rig_retarget`).
+- Refresh measured image edit reference caps (`gpt-image-2`, `nano-banana-2`/`2-lite`/`3`, `seedream-5.0`/`5.0-pro`, and others from the live catalog), add the seventh ElevenLabs V3 voice (Antoni), and keep `wan-2.7`'s always-on native audio while preventing undeclared `generate_audio` injection for video models without a published audio field.
 
 ## 2026-11-30: Refresh the Game Studio landing page
 
