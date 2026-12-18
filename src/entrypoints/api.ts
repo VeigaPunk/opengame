@@ -102,7 +102,8 @@ import {
 } from '../services/motion-attachment-catalog.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
-import { assetMediaUrl } from '../../shared/asset-library.ts';
+import { assetMediaUrl, isAudioGenerationReferenceRole, isVideoReferenceRole } from '../../shared/asset-library.ts';
+import { isAudioGenerationModel, isAudioGenerationModelId } from '../../shared/audio-kind.ts';
 import { modelCapabilities } from '../../shared/model-capabilities.ts';
 import { getAmrImageReferenceCap } from '../../shared/amr-media-contract.ts';
 import type { Model } from '../../shared/gateway.ts';
@@ -1259,7 +1260,7 @@ function createCloudMediaJobsPort(deps: {
             ? 'text-to-video'
             : 'text-to-audio';
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
-    if (!prompt || prompt.length > MAX_GENERATION_PROMPT_LENGTH) {
+    if (prompt.length > MAX_GENERATION_PROMPT_LENGTH) {
       throw new CloudError('INVALID_ARGUMENT', `prompt must contain 1-${MAX_GENERATION_PROMPT_LENGTH} characters`, {
         status: 400,
         applied: false,
@@ -1314,7 +1315,7 @@ function createCloudMediaJobsPort(deps: {
     const assetName =
       typeof input.name === 'string' && input.name.trim()
         ? input.name.trim().slice(0, 200)
-        : prompt.slice(0, 80);
+        : prompt.slice(0, 80) || 'Generated audio';
     let parameters =
       input.parameters && typeof input.parameters === 'object' && !Array.isArray(input.parameters)
         ? (input.parameters as Record<string, unknown>)
@@ -1361,9 +1362,11 @@ function createCloudMediaJobsPort(deps: {
                 assetId: String(r.assetId ?? ''),
                 versionId: String(r.versionId ?? ''),
                 role:
-                  modality === 'video' && (r.role === 'first_frame' || r.role === 'last_frame' || r.role === 'reference')
+                  modality === 'video' && isVideoReferenceRole(r.role)
                     ? r.role
-                    : undefined,
+                    : modality === 'audio' && isAudioGenerationReferenceRole(r.role)
+                      ? r.role
+                      : undefined,
               })),
           )
         : [];
@@ -1461,8 +1464,15 @@ function createCloudMediaJobsPort(deps: {
       label: modelId,
       modality,
       mode,
+      ...(modality === 'audio' && isAudioGenerationModelId(modelId) ? { audioKind: 'generation' as const } : {}),
       source: 'live',
     };
+    if (!prompt && !(modality === 'audio' && isAudioGenerationModel(modelForValidation))) {
+      throw new CloudError('INVALID_ARGUMENT', `prompt must contain 1-${MAX_GENERATION_PROMPT_LENGTH} characters`, {
+        status: 400,
+        applied: false,
+      });
+    }
     const hasInputRefs = resolvedRefs.length > 0;
     if (modality === 'image' && hasInputRefs) {
       const refCap =
@@ -1494,11 +1504,11 @@ function createCloudMediaJobsPort(deps: {
       !/^(?:gpt-image-2\.6-|seedream-5\.(?:0(?:-(?:flash|pro))?|5)$)/.test(modelId);
     try {
       if (isProfileDependentUnmatchedImage) {
-        assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt);
+        assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt, resolvedRefs);
       } else {
         const resolvedParams = resolveGenerationParameters(modelForValidation, parameters, hasInputRefs);
         validateGenerationOptions(modelForValidation, resolvedParams, hasInputRefs);
-        assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt);
+        assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt, resolvedRefs);
       }
     } catch (error) {
       throw new CloudError(
