@@ -2510,7 +2510,7 @@ test('spatial discovery cache is scoped to active credentials and drops stale re
   }
 }));
 
-test('capabilityRun native-audio omits generate_audio on always-on audio models and dryRun enforces media request guards', () => fixture(async store => {
+test('capabilityRun native-audio omits generate_audio for models without a published audio field and dryRun enforces media request guards', () => fixture(async store => {
   const gateway = gatewayFor(store);
   gateway.options.fetcher = (async (input: any) => {
     const url = String(input);
@@ -2536,7 +2536,7 @@ test('capabilityRun native-audio omits generate_audio on always-on audio models 
     await gateway.configureProvider('opendesign', { apiKey: 'fixture-key', baseUrl: 'https://cloud.example' });
     await gateway.listModels({ provider: 'opendesign', refresh: true });
 
-    // native-audio on always-on wan-2.7 must NOT inject undeclared generate_audio=true.
+    // native-audio on wan-2.7 (no published generate_audio field) must NOT inject undeclared generate_audio=true.
     const wanDry = await capabilityRun(store, {
       action: 'run',
       capabilityId: 'native-audio',

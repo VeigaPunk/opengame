@@ -1196,7 +1196,17 @@ export function filterGlbCompatible3dOperations(
   model: Pick<Cloud3dModelEntry, 'modelId' | 'operations' | 'parameters' | 'capabilities' | 'recommendedCapabilities'>,
 ): string[] | undefined {
   if (!model.operations?.length) return undefined;
-  if (isTripoModel(model.modelId)) return model.operations;
+  if (isTripoModel(model.modelId)) {
+    const filtered = model.operations.filter(op => {
+      const trimmed = op.trim();
+      return GENERIC_3D_BASE_OPERATIONS.has(trimmed)
+        || TRIPO_TASK_CHAIN_OPERATIONS.has(trimmed)
+        || TRIPO_MEDIA_PASSTHROUGH_OPERATIONS.has(trimmed)
+        || trimmed === 'rig'
+        || trimmed === 'rig_retarget';
+    });
+    return filtered.length > 0 ? filtered : undefined;
+  }
   const rigGlb = modelAdvertisesGlbRig(model);
   const filtered = model.operations.filter(op => {
     const trimmed = op.trim();

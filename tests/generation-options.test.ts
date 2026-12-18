@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './transparent-background-fallback.cases.ts';
-import { assertOpenDesignMediaRequestParameters, compactModelParameterSummary, compatibleImageResolutions, generationOptions, modelDefaults, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../shared/generation-options.ts';
+import { assertOpenDesignMediaRequestParameters, compactModelParameterSummary, compatibleImageResolutions, defaultVideoAudioEnabled, generationOptions, modelDefaults, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions, videoAudioAlwaysOn } from '../shared/generation-options.ts';
 import { builtinModels } from '../gateway/catalog.ts';
 import { fixture } from './fixtures.ts';
 import { gatewayFor } from '../gateway/service.ts';
@@ -30,7 +30,7 @@ import path from 'node:path';
 
 const fixtureJobId = 'a8dafdad-86ed-47e1-ac9a-8392cc71a52e';
 
-for (const provider of ['opendesign', 'account']) for (const modelId of ['wan-2.7', 'doubao-seedance-2-5-260628']) {
+for (const provider of ['opendesign', 'account']) for (const modelId of ['wan-2.7', 'doubao-seedance-2-5-260628', 'doubao-seedance-2-6-261215', 'kling-4.5-preview']) {
   test(`${provider}:${modelId} first-frame parameters follow the image without inheriting a fixed ratio`, () => {
     const model: Model = { id: `${provider}:${modelId}`, provider, modelId, label: modelId, modality: 'video', mode: 'text-to-video', source: 'live',
       defaults: { ratio: '16:9', duration: 5 }, nativeOptions: { ratios: { default: '16:9' } } };
@@ -60,6 +60,66 @@ test('first-frame ratio policy leaves other providers, models and image editing 
     assert.equal(usesInputImageRatio(model, true), false);
     assert.deepEqual(resolveGenerationParameters(model, { ratio: '4:3' }, true), { ratio: '4:3' });
   }
+});
+
+test('Kling 4.5 Preview allows adaptive ratio only with a frame image and never emits reference roles', () => {
+  const kling: Model = {
+    id: 'opendesign:kling-4.5-preview', provider: 'opendesign', modelId: 'kling-4.5-preview', label: 'Kling 4.5 Preview',
+    modality: 'video', mode: 'text-to-video', source: 'live', maxInputImages: 2,
+    defaults: { ratio: '16:9', duration: 10 },
+    nativeOptions: {
+      ratios: { values: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4', 'adaptive'], default: '16:9' },
+      durations: { values: [3, 45, 10], default: 10 },
+    },
+  };
+  const ratioChoices = (hasInputImage: boolean) => generationOptions(kling, hasInputImage)!.fields.find(field => field.key === 'ratio')!.choices!.map(choice => choice.value);
+  assert.equal(ratioChoices(false).includes('adaptive'), false);
+  assert.equal(ratioChoices(true).includes('adaptive'), true);
+  assert.throws(() => resolveGenerationParameters(kling, { ratio: 'adaptive' }), /Adaptive ratio requires a first_frame or last_frame/);
+  assert.deepEqual(resolveGenerationParameters({ ...kling, defaults: { ratio: 'adaptive' } }, {}), {});
+  assert.deepEqual(resolveGenerationParameters(kling, { ratio: 'adaptive' }, true), { ratio: 'adaptive', duration: 10 });
+  assert.deepEqual(resolveGenerationParameters(kling, {}, true), { duration: 10 });
+  assert.throws(() => validateGenerationOptions(kling, { ratio: 'adaptive' }), /Invalid Aspect ratio/);
+  assert.throws(
+    () => validateGenerationOptions({ ...kling, nativeOptions: {} }, { ratio: 'adaptive' }),
+    /Adaptive ratio requires a first_frame or last_frame/,
+  );
+  assert.doesNotThrow(() => validateGenerationOptions(kling, { ratio: '16:9' }));
+  assert.doesNotThrow(() => validateGenerationOptions(kling, { ratio: 'adaptive' }, true));
+  assert.throws(
+    () => assertOpenDesignMediaRequestParameters(kling, { images: [{ asset_id: 'ma_1', role: 'reference' }] }, 'prompt'),
+    /accepts only first_frame or last_frame image roles/,
+  );
+  assert.throws(
+    () => assertOpenDesignMediaRequestParameters(kling, { images: [{ asset_id: 'ma_1', role: 'first_frame' }, { asset_id: 'ma_2', role: 'first_frame' }] }, 'prompt'),
+    /at most once/,
+  );
+  assert.throws(
+    () => assertOpenDesignMediaRequestParameters(kling, { images: [{ asset_id: 'ma_1', role: 'first_frame' }, { asset_id: 'ma_2', role: 'last_frame' }, { asset_id: 'ma_3', role: 'first_frame' }] }, 'prompt'),
+    /at most 2 frame images/,
+  );
+
+  const single = buildOpenDesignMediaRequest({ modality: 'video', model: kling, prompt: 'Slow push' }, {}, ['ma_1'], [undefined]);
+  assert.deepEqual(single.payload.images, [{ asset_id: 'ma_1', role: 'first_frame' }]);
+  const frames = buildOpenDesignMediaRequest({ modality: 'video', model: kling, prompt: 'Slow push' }, {}, ['ma_1', 'ma_2'], ['first_frame', 'last_frame']);
+  assert.deepEqual(frames.payload.images, [{ asset_id: 'ma_1', role: 'first_frame' }, { asset_id: 'ma_2', role: 'last_frame' }]);
+  const unroled = buildOpenDesignMediaRequest({ modality: 'video', model: kling, prompt: 'Slow push' }, {}, ['ma_1', 'ma_2']);
+  assert.deepEqual(unroled.payload.images, [{ asset_id: 'ma_1', role: 'first_frame' }, { asset_id: 'ma_2', role: 'last_frame' }]);
+  assert.throws(
+    () => buildOpenDesignMediaRequest({ modality: 'video', model: kling, prompt: 'Slow push' }, {}, ['ma_1'], ['reference']),
+    /accepts only first_frame or last_frame image roles/,
+  );
+  assert.throws(
+    () => buildOpenDesignMediaRequest({ modality: 'video', model: kling, prompt: 'Slow push' }, {}, ['ma_1', 'ma_2', 'ma_3']),
+    /accepts at most 2 frame images/,
+  );
+  assert.throws(
+    () => buildOpenDesignMediaRequest({ modality: 'video', model: kling, prompt: 'Slow push' }, {}, ['ma_1', 'ma_2'], ['first_frame', 'first_frame']),
+    /at most once/,
+  );
+  const magi: Model = { ...kling, id: 'opendesign:magi-2', modelId: 'magi-2' };
+  const references = buildOpenDesignMediaRequest({ modality: 'video', model: magi, prompt: 'Slow push' }, {}, ['ma_1', 'ma_2'], ['reference', 'reference']);
+  assert.deepEqual(references.payload.images, [{ asset_id: 'ma_1', role: 'reference' }, { asset_id: 'ma_2', role: 'reference' }]);
 });
 
 test('account first-frame video rejects fixed ratios before submitting, uploads first_frame over HTTP, and still rejects audio references', () => fixture(async store => {
@@ -235,8 +295,9 @@ test('OpenDesign speech offers checked voices with a default, accepts other voic
   const byteplus = builtinModels.find(m => m.id === 'opendesign:byteplus-tts-2')!, eleven = builtinModels.find(m => m.id === 'opendesign:elevenlabs-v3')!;
   const [voice] = generationOptions(byteplus)!.fields;
   assert.deepEqual([voice.key, voice.kind, voice.default, voice.required, voice.allowCustom], ['voice', 'choice', 'zh_female_vv_uranus_bigtts', undefined, true]);
-  assert.equal(generationOptions(eleven)!.fields[0].choices!.length, 6);
+  assert.equal(generationOptions(eleven)!.fields[0].choices!.length, 7);
   assert.ok(generationOptions(eleven)!.fields[0].choices!.every(c => typeof c.previewUrl === 'string' && c.previewUrl.startsWith('https://')));
+  assert.equal(generationOptions(eleven)!.fields[0].choices!.some(c => c.value === 'ErXwobaYiN019PkySvjV' && c.label === 'Antoni · Male'), true);
   // The list is a checked subset: an unlisted voice ID still reaches the provider, but a blank or non-string one does not.
   assert.doesNotThrow(() => validateGenerationOptions(byteplus, { voice: 'zh_female_xiaohe_uranus_bigtts' }));
   assert.throws(() => validateGenerationOptions(byteplus, { voice: ' ' }), /Invalid Speech voice/);
@@ -1048,7 +1109,7 @@ test('OpenDesign image models fail fast locally on unsupported geometry/output p
   } finally { await gateway.close(); }
 }));
 
-test('OpenDesign Cloud API doc alignment: BytePlus 10 voices, music duration->music_length_ms, wan-2.7 audio guard, and dynamic 5552/5519 capabilities', async () => {
+test('OpenDesign Cloud API doc alignment: BytePlus 10 voices, music duration->music_length_ms, wan-2.7 no audio fallback, and dynamic 5552/5519 capabilities', async () => {
   const tts: Model = { id: 'opendesign:byteplus-tts-2', provider: 'opendesign', modelId: 'byteplus-tts-2', label: 'BytePlus TTS', modality: 'audio', mode: 'text-to-speech', source: 'live' };
   const ttsVoices = generationOptions(tts)!.fields[0].choices!.map(c => c.value);
   assert.equal(ttsVoices.length, 10);
@@ -1056,12 +1117,15 @@ test('OpenDesign Cloud API doc alignment: BytePlus 10 voices, music duration->mu
   assert.ok(ttsVoices.includes('zh_male_m191_uranus_bigtts'));
   assert.ok(ttsVoices.includes('en_male_tim_uranus_bigtts'));
 
-  // wan-2.7 permanently generates native audio; disallow explicit generate_audio=false locally.
+  // wan-2.7's live schema publishes no generate_audio field, so the removed always-on fallback no longer rejects false locally.
   const wan: Model = {
     id: 'opendesign:wan-2.7', provider: 'opendesign', modelId: 'wan-2.7', label: 'Wan 2.7', modality: 'video', mode: 'text-to-video', source: 'live',
     nativeOptions: { durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' } },
   };
-  assert.throws(() => validateGenerationOptions(wan, { duration: 5, generate_audio: false }), /does not support generate_audio=false/);
+  assert.equal(videoAudioAlwaysOn(wan), false);
+  assert.equal(defaultVideoAudioEnabled(wan), false);
+  assert.equal(generationOptions(wan)?.fields.some(field => field.key === 'generate_audio'), false);
+  assert.doesNotThrow(() => validateGenerationOptions(wan, { duration: 5, generate_audio: false }));
   assert.doesNotThrow(() => validateGenerationOptions(wan, { duration: 5 }));
 
   // OPEND-5519 readiness: allow duration=-1 when backend advertises supports_auto_duration.
@@ -1547,7 +1611,9 @@ test('OpenDesign media parameter hygiene: sorted quality choices, strict output/
 
   assert.throws(() => assertOpenDesignMediaRequestParameters(wan, { aspect_ratio: '16:9' }, 'ocean'), /use parameters\.ratio \(not aspect_ratio\)/);
   assert.throws(() => assertOpenDesignMediaRequestParameters(wan, { duration_seconds: 5 }, 'ocean'), /use parameters\.duration.*not duration_seconds/);
-  assert.throws(() => assertOpenDesignMediaRequestParameters(wan, { generate_audio: false }, 'ocean'), /does not support generate_audio=false/);
+  assert.doesNotThrow(() => assertOpenDesignMediaRequestParameters(wan, { generate_audio: false }, 'ocean'));
+  const magiAlwaysOn: Model = { ...wan, id: 'account:magi-2', modelId: 'magi-2' };
+  assert.throws(() => assertOpenDesignMediaRequestParameters(magiAlwaysOn, { generate_audio: false }, 'ocean'), /does not support generate_audio=false/);
   assert.throws(() => validateGenerationOptions(wan, { resolution: '480p' }), /Invalid Resolution: resolution \(allowed: 720p, 1080p\)/);
 });
 
@@ -1738,7 +1804,7 @@ test('Native ADR 0005 catalog: ignores OPEND-5839 input_schema/endpoints, never 
   assert.equal(newVoiceField?.required, true);
   assert.equal(modelDefaults(newSpeech).voice, undefined);
 
-  // 3) elevenlabs-music-v2 has no voice field; wan-2.7 keeps locked audio; gpt-image-2.6 keeps transparent background
+  // 3) elevenlabs-music-v2 has no voice field; wan-2.7 publishes no audio fields; gpt-image-2.6 keeps transparent background
   const music = parsed.find(m => m.modelId === 'elevenlabs-music-v2')!;
   assert.equal(generationOptions(music)?.fields.some(f => f.key === 'voice'), false);
   const wan = parsed.find(m => m.modelId === 'wan-2.7')!;
@@ -1820,6 +1886,11 @@ test('account video uploads first_frame + last_frame and multi-reference images 
     modality: 'video', mode: 'text-to-video', source: 'live',
     maxInputImages: 1, nativeOptions: { max_input_images: 1 },
   };
+  const kling: Model = {
+    id: 'account:kling-4.5-preview', provider: 'account', modelId: 'kling-4.5-preview', label: 'Kling 4.5 Preview',
+    modality: 'video', mode: 'text-to-video', source: 'live',
+    maxInputImages: 2, nativeOptions: { max_input_images: 2 },
+  };
   try {
     // 1) First frame + end frame via Account HTTP path.
     const flJob = { id: fixtureJobId, model: magi2, modality: 'video', prompt: 'Bridge keyframes', providerOrigin: 'fixture-session', parameters: { duration: 4, ratio: '16:9', resolution: '1080p' } } as GenerationJob;
@@ -1841,6 +1912,13 @@ test('account video uploads first_frame + last_frame and multi-reference images 
       duration: 4, ratio: '16:9', resolution: '1080p', model: 'magi-2', prompt: 'Bridge keyframes',
       images: [{ asset_id: 'upload-3', role: 'reference' }, { asset_id: 'upload-4', role: 'reference' }],
     });
+
+    // Invalid Kling role is rejected before reading or uploading a reference.
+    const uploadsBeforeKling = uploadCount;
+    await assert.rejects(account.generate({ ...flJob, model: kling, parameters: {} }, store.directory, new AbortController().signal, async () => {}, firstPath, [
+      { file: firstPath, mimeType: 'image/png', bytes: png.length, role: 'reference' },
+    ]), /accepts only first_frame or last_frame/);
+    assert.equal(uploadCount, uploadsBeforeKling, 'invalid Kling role must fail before upload');
 
     // 3) Single-frame models normalize reference role to first_frame to stay compatible with Atlas/Wan 2.7.
     const singlePayload = buildOpenDesignMediaRequest(
